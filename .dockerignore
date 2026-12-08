@@ -1,0 +1,14 @@
+# Exclude local virtualenvs, git metadata, and caches from Docker build context
+.git/
+.gitignore
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+results/*.db
+*.log
+.vscode/
+.DS_Store
+Thumbs.db

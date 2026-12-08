@@ -25,7 +25,7 @@ SignMirror, Türk İşaret Dili (TİD) öğrenmek isteyen bireylerin web kameras
   - $H$: Hu Moments kontur şekil eşleşmesi
 - **Türkçe Parmak Bazlı Geri Bildirim ve Eklem Uyarı Kutusu (`modules/feedback.py`, `ui/main_window.py`):** Hatalı eklemi (ör. *İşaret Orta Eklemi PIP #6*, hedef/mevcut açı farkı ve düzeltme yönüyle birlikte) canlı **WarningBox** panelinde ve isteğe bağlı pop-up `QMessageBox.warning` penceresinde bildirir.
 - **Hareketli İşaret Analizi (`modules/motion_analysis.py`):** Optical Flow (Farneback & Lucas–Kanade) ve hız farklarına dayanıklı Dynamic Time Warping (DTW).
-- **Masaüstü Arayüz ve Kelime Pratiği (`ui/main_window.py`):** PyQt6 arayüzü, 29 Türkçe harfin tamamını kapsayan parmak alfabesi (textbox'tan harf harf kelime pratiği ve otomatik harf geçişi), 21 numaralı eklem haritalı referans gösterimi, kameradan canlı referans kaydetme, Bölüm 9 deney verisi toplama (`dataset/annotations.csv`) ve SQLite gelişim geçmişi.
+- **Masaüstü Arayüz ve Kelime Pratiği (`ui/main_window.py`):** Sadeleştirilmiş, sabit yükseklikli (kayma yapmayan) PyQt6 arayüzü; `A–Z` + `I Love You` (27 yüksek çözünürlüklü stüdyo el fotoğrafı + 21 ince eklem haritası), `G/Ğ/K/P/Q` el-dışı & yan-profil uyumu, `%70+` uyumda otomatik harf geçişi, son harfte kamera önizlemesi üstünde kelime tamamlama bildirimi (5 sn sonra otomatik temizleme), kameradan referans kaydetme ve SQLite gelişim geçmişi.
 
 ---
 
@@ -56,10 +56,44 @@ Diğer çalışma modları:
 
 ---
 
+## Docker ile Çalıştırma
+
+Proje [Dockerfile](Dockerfile) ve [docker-compose.yml](docker-compose.yml) ile tamamen konteynerize edilmiştir.
+
+```powershell
+# İmajı oluşturma
+docker build -t signmirror:latest .
+
+# Konteyner içinde birim ve entegrasyon testlerini çalıştırma
+docker run --rm -e QT_QPA_PLATFORM=offscreen --entrypoint pytest signmirror:latest -v
+
+# Bölüm 10 ablasyon deneyini konteynerde çalıştırıp sonuçları yerel results/ klasörüne yazma
+docker run --rm -e QT_QPA_PLATFORM=offscreen -v "${PWD}/dataset:/app/dataset" -v "${PWD}/results:/app/results" signmirror:latest --evaluate
+```
+
+**Docker Compose ile:**
+
+```bash
+# Test ve değerlendirme araçları
+docker compose --profile tools run --rm test
+docker compose --profile tools run --rm evaluate
+
+# Linux X11 masaüstü GUI (kamera ile):
+xhost +local:docker
+docker run --rm -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix --device /dev/video0:/dev/video0 -v "$(pwd)/dataset:/app/dataset" -v "$(pwd)/results:/app/results" signmirror:latest
+```
+
+> **Windows Notu:** Docker Desktop Windows üzerinde doğrudan USB web kamerası paylaşımını sınırladığı için, fiziksel web kamerasıyla canlı pratik için yerel Python ortamı (`python main.py`), değerlendirme/test ve taşınabilir dağıtım için Docker imajı önerilir.
+
+---
+
 ## Proje Dizin Yapısı
 
 ```text
 SignMirror/
+├── Dockerfile
+├── docker-compose.yml
+├── .dockerignore
 ├── main.py
 ├── requirements.txt
 ├── models/

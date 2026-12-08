@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from typing import Optional, Tuple
 
@@ -31,9 +32,12 @@ class CameraCapture:
         """Open the capture device or video file."""
         self.release()
         if isinstance(self.source, int):
-            # Prefer DirectShow on Windows for faster camera initialization
-            self._cap = cv2.VideoCapture(self.source, cv2.CAP_DSHOW)
-            if not self._cap.isOpened():
+            if sys.platform == "win32":
+                # Prefer DirectShow on Windows for faster camera initialization
+                self._cap = cv2.VideoCapture(self.source, cv2.CAP_DSHOW)
+                if not self._cap.isOpened():
+                    self._cap = cv2.VideoCapture(self.source)
+            else:
                 self._cap = cv2.VideoCapture(self.source)
         else:
             self._cap = cv2.VideoCapture(self.source)

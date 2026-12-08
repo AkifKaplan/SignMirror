@@ -1,0 +1,47 @@
+services:
+  # 1. Interactive Desktop GUI (Linux X11 or Windows WSLg / VcXsrv)
+  signmirror:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: signmirror:latest
+    container_name: signmirror-app
+    environment:
+      - DISPLAY=${DISPLAY:-host.docker.internal:0.0}
+      - QT_X11_NO_MITSHM=1
+    volumes:
+      - ./dataset:/app/dataset
+      - ./results:/app/results
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    # Uncomment on Linux hosts to pass through the physical webcam:
+    # devices:
+    #   - /dev/video0:/dev/video0
+    command: ["--demo"]
+
+  # 2. Headless Section 10 Ablation Evaluation & Plot Generator
+  evaluate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: signmirror:latest
+    container_name: signmirror-eval
+    environment:
+      - QT_QPA_PLATFORM=offscreen
+    volumes:
+      - ./dataset:/app/dataset
+      - ./results:/app/results
+    command: ["--evaluate"]
+    profiles: ["tools"]
+
+  # 3. Automated Pytest Suite inside Container
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: signmirror:latest
+    container_name: signmirror-test
+    environment:
+      - QT_QPA_PLATFORM=offscreen
+    entrypoint: ["pytest"]
+    command: ["-v"]
+    profiles: ["tools"]
