@@ -26,10 +26,10 @@ class JointWarningDetail:
 
     def format_warning_line(self) -> str:
         if self.finger == "wrist":
-            return f"⚠ {self.joint_name_tr}: {self.instruction_tr}"
+            return f"{self.joint_name_tr}: {self.instruction_tr}"
         return (
-            f"⚠ {self.joint_name_tr} — Hedef: {self.ref_angle_deg:.0f}° | "
-            f"Mevcut: {self.user_angle_deg:.0f}° (Fark: {self.error_deg:.0f}°) → {self.instruction_tr}"
+            f"{self.joint_name_tr} · Hedef {self.ref_angle_deg:.0f}° / "
+            f"Mevcut {self.user_angle_deg:.0f}° ({self.error_deg:.0f}° fark) — {self.instruction_tr}"
         )
 
 
@@ -177,11 +177,11 @@ class FeedbackGenerator:
         if warnings:
             primary = warnings[0]
         elif report.total_score >= 90.0:
-            primary = "Mükemmel! Tüm eklemler referansla yüksek uyumda."
+            primary = "Yüksek uyum, tüm eklemler hedefte"
         elif report.total_score >= self.pass_score_threshold:
-            primary = "Çok iyi! Küçük ince ayarlarla daha da netleştirebilirsiniz."
+            primary = "İyi uyum, ince ayarlarla netleşir"
         else:
-            primary = "Elinizi yarı saydam referans silüetle daha yakından eşleştirin."
+            primary = "Elinizi referans silüetle eşleştirin"
 
         return FeedbackOutput(
             primary_message=primary,

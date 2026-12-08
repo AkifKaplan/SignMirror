@@ -10,6 +10,7 @@ import numpy as np
 
 from modules.contour_analysis import ContourFeatures, analyze_contours
 from modules.feedback import FeedbackGenerator, FeedbackOutput
+from modules.festive_overlay import SantaHatOverlay
 from modules.hand_tracking import HandDetection, HandTracker
 from modules.image_registration import RegistrationResult, register_reference
 from modules.motion_analysis import MotionAnalyzer, OpticalFlowResult
@@ -147,6 +148,7 @@ class SignMirrorPipeline:
         self.segmenter = segmenter if segmenter is not None else HandSegmenter(mode="hybrid")
         self.feedback_gen = feedback_gen if feedback_gen is not None else FeedbackGenerator()
         self.motion_analyzer = motion_analyzer if motion_analyzer is not None else MotionAnalyzer()
+        self.santa_hat = SantaHatOverlay()
         self.weights = weights or ScoreWeights()
         self.tolerances = tolerances or ScoreTolerances()
 
@@ -161,6 +163,8 @@ class SignMirrorPipeline:
         show_joint_labels: bool = True,
         apply_clahe: bool = False,
         auto_mirror_hand: bool = True,
+        enable_santa_hat: bool = True,
+        override_face_box: Optional[tuple[int, int, int, int]] = None,
         override_detections: Optional[List[HandDetection]] = None,
     ) -> FrameAnalysisResult:
         """Run one full SignMirror pipeline iteration on a BGR frame."""
@@ -170,6 +174,13 @@ class SignMirrorPipeline:
         # 1. Preprocessing & color space conversions (Section 5.1)
         prep = preprocess_frame(frame_bgr, blur_kernel=(5, 5), sigma=0.0, apply_clahe=apply_clahe)
 
+        # Optional festive Santa hat on the person's head (composited onto display base so hand stays on top)
+        display_base = (
+            self.santa_hat.apply(frame_bgr, gray_frame=prep.gray, override_face_box=override_face_box)
+            if enable_santa_hat
+            else frame_bgr
+        )
+
         # 2. Hand Landmark Detection (Section 5.6)
         detections = override_detections if override_detections is not None else self.tracker.detect(prep.rgb)
         primary_det = detections[0] if detections else None
@@ -178,6 +189,7 @@ class SignMirrorPipeline:
         reliable, reason = HandTracker.is_reliable(primary_det, (h, w))
         if not reliable or primary_det is None:
             ref_preview = reference.image.copy()
+            ref_preview[reference.mask == 0] = (15, 17, 18)
             draw_reference_skeleton(
                 ref_preview,
                 reference.landmarks_px,
@@ -195,7 +207,7 @@ class SignMirrorPipeline:
                     "canny", frame_bgr, None, None, None, cf, None, None, alpha=alpha
                 )
             else:
-                display = frame_bgr.copy()
+                display = display_base.copy()
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
             return FrameAnalysisResult(
@@ -314,6 +326,7 @@ class SignMirrorPipeline:
             preview_ref = ref_flip if (auto_mirror_hand and err_flip < err_orig) else reference
 
         ref_preview = preview_ref.image.copy()
+        ref_preview[preview_ref.mask == 0] = (15, 17, 18)
         draw_reference_skeleton(
             ref_preview,
             preview_ref.landmarks_px,
@@ -328,11 +341,11 @@ class SignMirrorPipeline:
             flow_res = self.motion_analyzer.compute_optical_flow(
                 prep.gray, hand_mask=user_mask, landmarks_px=primary_det.landmarks_px
             )
-            display = self.motion_analyzer.render_flow_visualization(frame_bgr, flow_res)
+            display = self.motion_analyzer.render_flow_visualization(display_base, flow_res)
         else:
             display = render_visualization_mode(
                 mode=viz_mode,
-                user_frame=frame_bgr,
+                user_frame=display_base,
                 aligned_ref=registration.aligned_image,
                 aligned_mask=registration.aligned_mask,
                 user_mask=user_mask,

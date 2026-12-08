@@ -192,7 +192,7 @@ def test_similarity_and_feedback_for_bent_index_finger():
     index_warn = [w for w in fb.joint_warnings if w.finger == "index"][0]
     assert index_warn.joint_index in (5, 6, 7)
     assert "İşaret" in index_warn.joint_name_tr
-    assert "Hedef:" in index_warn.format_warning_line()
+    assert "Hedef" in index_warn.format_warning_line()
 
     # Two-hand relative distance error sanity check
     err_zero = compute_two_hand_relative_error(ref_lm, ref_lm + [200, 0], ref_lm, ref_lm + [200, 0])
@@ -240,6 +240,25 @@ def test_motion_analysis_optical_flow_and_dtw_speed_invariance():
     _, _, lm = _make_pose_bundle()
     feat = extract_motion_feature_vector(lm, (480, 640), anchor_origin=lm[0])
     assert feat.shape == (17,)  # 2 wrist coords + 15 joint angles
+
+
+def test_santa_hat_overlay_and_border_clipping():
+    from modules.festive_overlay import SantaHatOverlay, build_santa_hat_rgba
+
+    hat = build_santa_hat_rgba(320, 260)
+    assert hat.shape == (260, 320, 4)
+    assert int(hat[:, :, 3].max()) == 255
+
+    overlay = SantaHatOverlay()
+    canvas = np.full((480, 640, 3), 40, dtype=np.uint8)
+    # Normal head position + near-top border edge (tests safe clipping without crash)
+    out_normal = overlay.apply(canvas, override_face_box=(220, 140, 140, 150))
+    out_edge = overlay.apply(canvas, override_face_box=(260, 5, 160, 160))
+    assert out_normal.shape == canvas.shape
+    assert out_edge.shape == canvas.shape
+    # Verify crimson hat pixels were composited above the forehead
+    assert not np.array_equal(out_normal, canvas)
+    assert not np.array_equal(out_edge, canvas)
 
 
 def test_hand_tracker_initializes_mediapipe_tasks():

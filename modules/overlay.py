@@ -143,9 +143,9 @@ def draw_completed_word_banner(
     title_line = shown_word
     if remaining_sec is not None:
         rem_int = max(1, int(np.ceil(remaining_sec)))
-        subtitle = f"Kelime başarıyla tamamlandı! ({rem_int} sn sonra temizlenecek)"
+        subtitle = f"Kelime tamamlandı · {rem_int} sn sonra temizlenir"
     else:
-        subtitle = "Kelime başarıyla tamamlandı!"
+        subtitle = "Kelime tamamlandı"
 
     tb = draw.textbbox((0, 0), title_line, font=word_font)
     sb = draw.textbbox((0, 0), subtitle, font=sub_font)
@@ -169,36 +169,35 @@ def draw_completed_word_banner(
     alpha_bg = int(222 * min(1.0, progress * 2.2))
     alpha_border = int(248 * min(1.0, progress * 2.2))
 
-    # Sleek translucent card with emerald accent border
+    # Warm winter charcoal card with quiet pine-emerald hairline & crimson-accented badge (unslop palette)
     draw.rounded_rectangle(
         [(x1, y1), (x2, y2)],
-        radius=16,
-        fill=(14, 34, 48, alpha_bg),
-        outline=(82, 224, 161, alpha_border),
-        width=3,
+        radius=12,
+        fill=(24, 22, 20, alpha_bg),
+        outline=(239, 233, 222, int(alpha_border * 0.28)),
+        width=2,
     )
 
-    # Vector emerald check badge + centered word text
+    # Vector pine-emerald check badge + warm parchment word text
     row_start_x = x1 + (box_w - title_total_w) // 2
     row_center_y = y1 + pad_y + max(th, icon_d) // 2
     ic_x1 = row_start_x
     ic_y1 = row_center_y - icon_d // 2
     ic_x2 = ic_x1 + icon_d
     ic_y2 = ic_y1 + icon_d
-    draw.ellipse([(ic_x1, ic_y1), (ic_x2, ic_y2)], fill=(48, 196, 138, 255))
-    # Crisp white checkmark inside badge
+    draw.ellipse([(ic_x1, ic_y1), (ic_x2, ic_y2)], fill=(76, 195, 138, 255))
     p1 = (ic_x1 + int(icon_d * 0.26), ic_y1 + int(icon_d * 0.52))
     p2 = (ic_x1 + int(icon_d * 0.44), ic_y1 + int(icon_d * 0.70))
     p3 = (ic_x1 + int(icon_d * 0.74), ic_y1 + int(icon_d * 0.32))
-    draw.line([p1, p2, p3], fill=(255, 255, 255, 255), width=max(3, icon_d // 8), joint="curve")
+    draw.line([p1, p2, p3], fill=(22, 21, 19, 255), width=max(3, icon_d // 8), joint="curve")
 
     tx = ic_x2 + icon_gap
     ty = row_center_y - th // 2 - tb[1]
-    draw.text((tx, ty), title_line, font=word_font, fill=(242, 255, 248, 255))
+    draw.text((tx, ty), title_line, font=word_font, fill=(239, 233, 222, 255))
 
     sx = x1 + (box_w - sw) // 2
     sy = y1 + pad_y + max(th, icon_d) + 12 - sb[1]
-    draw.text((sx, sy), subtitle, font=sub_font, fill=(130, 238, 192, 245))
+    draw.text((sx, sy), subtitle, font=sub_font, fill=(170, 163, 152, 245))
 
     composed = Image.alpha_composite(base_img, overlay).convert("RGB")
     return cv2.cvtColor(np.array(composed), cv2.COLOR_RGB2BGR)
