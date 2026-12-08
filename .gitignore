@@ -1,0 +1,15 @@
+# Python & Virtual Environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Local runtime artifacts & OS files
+results/*.db
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
