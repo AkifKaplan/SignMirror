@@ -52,6 +52,12 @@ from modules.hand_tracking import (
 )
 from modules.overlay import draw_completed_word_banner, draw_reference_skeleton
 from modules.pipeline import FrameAnalysisResult, SignMirrorPipeline
+from modules.user_templates import (
+    UserTemplateStore,
+    build_discriminator,
+    build_pose_matcher,
+    build_user_variants,
+)
 from modules.reference_manager import (
     TURKISH_UPPER_MAP,
     ReferenceManager,
@@ -362,6 +368,8 @@ class SignMirrorMainWindow(QMainWindow):
         self.pipeline = SignMirrorPipeline()
         self.database = PracticeDatabase(self.project_root / "results" / "signmirror_history.db")
         self.camera = CameraCapture(source=self.camera_index, width=640, height=480, mirror=True)
+        self.user_templates = UserTemplateStore(self.project_root / "dataset" / "user_templates.json")
+        self._rebuild_letter_models()
 
         # Runtime state
         self.demo_mode: bool = start_in_demo
@@ -377,7 +385,9 @@ class SignMirrorMainWindow(QMainWindow):
         self.word_completed_indices: set[int] = set()
         self.word_pass_threshold: float = 70.0
         self._hold_elapsed_sec: float = 0.0
-        self._hold_target_sec: float = 0.70
+        self._hold_target_sec: float = 0.50
+        self._score_ema: Optional[float] = None   # titreşimi bastırmak için yumuşatılmış skor
+        self._no_hand_sec: float = 0.0             # elin kısa süreli kaybolma toleransı
         self._letter_chip_buttons: List[QPushButton] = []
         self._completed_word_text: Optional[str] = None
         self._completed_word_anim: float = 0.0
@@ -465,12 +475,12 @@ class SignMirrorMainWindow(QMainWindow):
 
         self.word_input = QLineEdit()
         self.word_input.setPlaceholderText("Kelime yazın")
-        self.word_input.returnPressed.connect(self._start_word_practice)
+        self.word_input.returnPressed.connect(self._on_start_word_clicked)
         word_input_row.addWidget(self.word_input, stretch=1)
 
         self.start_word_btn = QPushButton("Başla")
         self.start_word_btn.setObjectName("AccentBtn")
-        self.start_word_btn.clicked.connect(self._start_word_practice)
+        self.start_word_btn.clicked.connect(self._on_start_word_clicked)
         word_input_row.addWidget(self.start_word_btn)
 
         self.prev_letter_btn = QPushButton("Önceki")
@@ -653,6 +663,10 @@ class SignMirrorMainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setMinimumWidth(316)
         self.tabs.setMaximumWidth(368)
+        from ui.tutorial_panel import TutorialPanel
+
+        self.tutorial_panel = TutorialPanel(self)
+        self.tabs.addTab(self.tutorial_panel, "Öğretici")
         self.tabs.addTab(self._build_analysis_tab(), "Analiz")
         self.tabs.addTab(self._build_dataset_tab(), "Kayıt")
         self.tabs.addTab(self._build_history_tab(), "Geçmiş")
@@ -722,6 +736,15 @@ class SignMirrorMainWindow(QMainWindow):
         cb_grid.addWidget(self.mirror_cb, 1, 0)
         cb_grid.addWidget(self.auto_hand_cb, 1, 1)
         cb_grid.addWidget(self.joint_labels_cb, 2, 0)
+        self.discriminator_cb = QCheckBox("Benzer harf kontrolü")
+        self.discriminator_cb.setChecked(True)
+        self.discriminator_cb.setToolTip(
+            "Eliniz çoğaltılmış MediaPipe şablon bankasıyla tüm harflere karşı karşılaştırılır.\n"
+            "Başka bir harfe (ör. S yerine N) daha çok benziyorsa puan %60 ile sınırlanır;\n"
+            "K/G gibi el-tersi/yan profil harflerinde 2B skor düşükse banka poz puanı kullanılır."
+        )
+        self.discriminator_cb.toggled.connect(self._on_discriminator_toggled)
+        cb_grid.addWidget(self.discriminator_cb, 2, 1)
         ctrl_v.addLayout(cb_grid)
         layout.addWidget(ctrl_group)
 
@@ -860,9 +883,44 @@ class SignMirrorMainWindow(QMainWindow):
         layout.addWidget(refresh_btn)
         return tab
 
+    def _rebuild_letter_models(self) -> None:
+        """Benzer harf ayırıcıyı ve kişisel harf varyantlarını (yeniden) kur."""
+        self._discriminator = build_discriminator(self.references, self.user_templates)
+        self._pose_matcher = build_pose_matcher(
+            self.references, self.project_root / "models" / "hand_landmarker.task", self.user_templates
+        )
+        self.pipeline.user_variants = build_user_variants(self.references, self.user_templates)
+        enabled = getattr(self, "discriminator_cb", None)
+        self._on_discriminator_toggled(enabled is None or enabled.isChecked())
+
+    def _on_discriminator_toggled(self, checked: bool) -> None:
+        self.pipeline.discriminator = self._discriminator if checked else None
+        self.pipeline.pose_matcher = self._pose_matcher if checked else None
+
+    def record_user_template(self) -> tuple[bool, str]:
+        """Kameradaki mevcut el pozunu aktif harf için kişisel şablon olarak kaydet."""
+        res = self._last_result
+        if res is None or not res.reliable or res.detection is None:
+            return False, "Elinizin net algılanması gerekiyor — elinizi kadraja alın."
+        sid = self.current_ref.sign_id
+        n = self.user_templates.add(sid, res.detection.landmarks_px, res.detection.landmarks_world)
+        self._rebuild_letter_models()
+        return True, f"{sid.replace('SIGN_', '')} için kişisel poz kaydedildi ({n}/5)."
+
+    def clear_user_templates(self, sign_id: Optional[str] = None) -> None:
+        self.user_templates.clear(sign_id)
+        self._rebuild_letter_models()
+
     # ------------------------------------------------------------------
     # Word-by-Letter Practice Controls
     # ------------------------------------------------------------------
+    def _on_start_word_clicked(self) -> None:
+        """Kullanıcının kendi yazdığı kelimeyle serbest pratik (öğretici sorusundan bağımsız)."""
+        if hasattr(self, "tutorial_panel"):
+            self.tutorial_panel.detach_for_free_practice()
+        self._start_word_practice()
+        self._render_static_reference_preview()
+
     def _start_word_practice(self) -> None:
         raw_text = self.word_input.text()
         letters = normalize_turkish_word(raw_text)
@@ -881,6 +939,8 @@ class SignMirrorMainWindow(QMainWindow):
         self._completed_word_anim = 0.0
         self._completed_word_elapsed_sec = 0.0
         self._hold_elapsed_sec = 0.0
+        self._score_ema = None
+        self._no_hand_sec = 0.0
 
         self.prev_letter_btn.setEnabled(True)
         self.next_letter_btn.setEnabled(True)
@@ -899,6 +959,8 @@ class SignMirrorMainWindow(QMainWindow):
         self._completed_word_anim = 0.0
         self._completed_word_elapsed_sec = 0.0
         self._hold_elapsed_sec = 0.0
+        self._score_ema = None
+        self._no_hand_sec = 0.0
         self.word_input.clear()
         self.prev_letter_btn.setEnabled(False)
         self.next_letter_btn.setEnabled(False)
@@ -907,6 +969,9 @@ class SignMirrorMainWindow(QMainWindow):
         self.hold_progress_bar.setValue(0)
         self._rebuild_letter_chips()
         self.word_status_label.setText("Kelime yazıp Başla seçin")
+        if hasattr(self, "tutorial_panel"):
+            self.tutorial_panel.on_word_practice_cleared()
+            self._render_static_reference_preview()
 
     def _rebuild_letter_chips(self) -> None:
         while self.chips_layout.count():
@@ -955,6 +1020,8 @@ class SignMirrorMainWindow(QMainWindow):
         index = max(0, min(index, len(self.word_letters) - 1))
         self.word_index = index
         self._hold_elapsed_sec = 0.0
+        self._score_ema = None
+        self._no_hand_sec = 0.0
         self.hold_progress_bar.setValue(0)
 
         ch = self.word_letters[index]
@@ -964,6 +1031,9 @@ class SignMirrorMainWindow(QMainWindow):
 
         self.word_status_label.setText(f"Harf {index + 1}/{len(self.word_letters)} · {ch}")
         self._refresh_letter_chip_styles()
+        if hasattr(self, "tutorial_panel"):
+            self.tutorial_panel.on_letter_changed(index)
+            self._render_static_reference_preview()
 
     def _prev_word_letter(self) -> None:
         if self.word_letters and self.word_index > 0:
@@ -984,10 +1054,23 @@ class SignMirrorMainWindow(QMainWindow):
         if not self.word_letters or not self.auto_advance_cb.isChecked():
             return
 
-        if result.similarity is not None and result.similarity.total_score >= self.word_pass_threshold:
-            self._hold_elapsed_sec += dt_sec
+        # Kare başına skor 68–76 arasında oynar; ham skorla karar vermek geçişi saniyelerce
+        # geciktiriyordu. Yumuşatılmış skor kullanılır, eşik altına düşüşte birikim yavaş azalır,
+        # elin bir anlık kaybolması (güvenilmez kare) birikimi silmez.
+        dt = min(dt_sec, 0.2)
+        if result.similarity is not None:
+            self._no_hand_sec = 0.0
+            raw = result.similarity.total_score
+            self._score_ema = raw if self._score_ema is None else 0.6 * self._score_ema + 0.4 * raw
+            if self._score_ema >= self.word_pass_threshold - 0.5:
+                self._hold_elapsed_sec += dt
+            else:
+                self._hold_elapsed_sec = max(0.0, self._hold_elapsed_sec - dt * 0.5)
         else:
-            self._hold_elapsed_sec = max(0.0, self._hold_elapsed_sec - dt_sec * 1.5)
+            self._no_hand_sec += dt
+            if self._no_hand_sec > 0.6:
+                self._score_ema = None
+                self._hold_elapsed_sec = max(0.0, self._hold_elapsed_sec - dt)
 
         pct = int(min(100.0, (self._hold_elapsed_sec / self._hold_target_sec) * 100.0))
         self.hold_progress_bar.setValue(pct)
@@ -995,6 +1078,8 @@ class SignMirrorMainWindow(QMainWindow):
         if self._hold_elapsed_sec >= self._hold_target_sec:
             self.word_completed_indices.add(self.word_index)
             self._hold_elapsed_sec = 0.0
+            self._score_ema = None
+            self._no_hand_sec = 0.0
             self.hold_progress_bar.setValue(0)
 
             if self.word_index + 1 < len(self.word_letters):
@@ -1010,6 +1095,9 @@ class SignMirrorMainWindow(QMainWindow):
                 self._completed_word_elapsed_sec = 0.0
                 self.hold_progress_bar.setValue(100)
                 self.word_status_label.setText(f"{word_str} tamamlandı · 5 sn")
+                if hasattr(self, "tutorial_panel"):
+                    self.tutorial_panel.on_word_completed()
+                    self._render_static_reference_preview()
 
     # ------------------------------------------------------------------
     # Reference & Camera Controls
@@ -1053,7 +1141,47 @@ class SignMirrorMainWindow(QMainWindow):
             self.ref_source_badge.setText("Şablon")
         self._render_static_reference_preview()
 
+    def _tutorial_reference_override(self) -> bool:
+        """Öğretici aktifse referans kartını ona göre çizer; çizdiyse True döner."""
+        panel = getattr(self, "tutorial_panel", None)
+        if panel is None:
+            return False
+        read = panel.read_preview()
+        if read is not None:
+            img, caption = read
+            self.ref_image_label.setText("")
+            self.ref_image_label.setPixmap(
+                _bgr_to_pixmap(img, (self.ref_image_label.width(), self.ref_image_label.height()))
+            )
+            self.ref_source_badge.setText("Öğretici · İşaret → Kelime")
+            _set_elided_text(self.ref_desc_label, caption)
+            return True
+        if panel.sign_board_active():
+            self.ref_image_label.setText("")
+            self.ref_image_label.setPixmap(
+                panel.render_sign_board(self.ref_image_label.width() - 4, self.ref_image_label.height() - 4)
+            )
+            self.ref_source_badge.setText("Öğretici · bildikçe açılır")
+            if panel.description_hidden():
+                _set_elided_text(self.ref_desc_label, f"{self.current_ref.display_name} · tarif gizli")
+            else:
+                _set_elided_text(self.ref_desc_label, self.current_ref.description_tr.rstrip("."))
+            return True
+        return False
+
+    def _restore_reference_labels(self) -> None:
+        _set_elided_text(self.ref_desc_label, self.current_ref.description_tr.rstrip("."))
+        if self.current_ref.source == "webcam_verified":
+            self.ref_source_badge.setText("Kamera referansı")
+        elif self.current_ref.source == "photo_reference":
+            self.ref_source_badge.setText("Stüdyo fotoğrafı")
+        else:
+            self.ref_source_badge.setText("Şablon")
+
     def _render_static_reference_preview(self) -> None:
+        if self._tutorial_reference_override():
+            return
+        self._restore_reference_labels()
         preview = self.current_ref.image.copy()
         preview[self.current_ref.mask == 0] = (15, 17, 18)
         draw_reference_skeleton(
@@ -1178,13 +1306,14 @@ class SignMirrorMainWindow(QMainWindow):
                 return
 
         self._last_frame_bgr = frame_bgr
+        ref_hidden = hasattr(self, "tutorial_panel") and self.tutorial_panel.reference_hidden()
         result = self.pipeline.process_frame(
             frame_bgr=frame_bgr,
             reference=self.current_ref,
-            alpha=self.alpha_slider.value() / 100.0,
-            viz_mode=str(self.viz_combo.currentData()),
+            alpha=0.0 if ref_hidden else self.alpha_slider.value() / 100.0,
+            viz_mode="overlay" if ref_hidden else str(self.viz_combo.currentData()),
             seg_mode=str(self.seg_combo.currentData()),
-            show_skeleton=self.skeleton_cb.isChecked(),
+            show_skeleton=self.skeleton_cb.isChecked() and not ref_hidden,
             show_joint_labels=self.joint_labels_cb.isChecked(),
             apply_clahe=False,
             auto_mirror_hand=self.auto_hand_cb.isChecked(),
@@ -1209,12 +1338,13 @@ class SignMirrorMainWindow(QMainWindow):
                 remaining_sec=remaining,
             )
 
-        self.ref_image_label.setPixmap(
-            _bgr_to_pixmap(
-                result.reference_preview,
-                (self.ref_image_label.width(), self.ref_image_label.height()),
+        if not self._tutorial_reference_override():
+            self.ref_image_label.setPixmap(
+                _bgr_to_pixmap(
+                    result.reference_preview,
+                    (self.ref_image_label.width(), self.ref_image_label.height()),
+                )
             )
-        )
         self.cam_image_label.setPixmap(
             _bgr_to_pixmap(
                 cam_frame,
@@ -1250,6 +1380,7 @@ class SignMirrorMainWindow(QMainWindow):
 
         self.raw_metrics_label.setText(
             f"D {sim.normalized_landmark_dist:.2f} · Açı {sim.angle_result.mean_angle_error:.1f}° · IoU {sim.iou:.2f}"
+            + (f" · Poz {result.pose_score:.0f}" if result.pose_score is not None else "")
         )
 
         for fname, bar in self.finger_bars.items():

@@ -57,6 +57,7 @@ class HandDetection:
     confidence: float               # Detection/handedness confidence [0, 1]
     palm_length: float              # Distance from wrist (0) to middle MCP (9) in pixels
     bbox: Tuple[int, int, int, int] # (x, y, w, h)
+    landmarks_world: Optional[np.ndarray] = None  # (21, 3) MediaPipe world landmark'ları (metre)
 
 
 def compute_hand_detection_from_landmarks(
@@ -65,6 +66,7 @@ def compute_hand_detection_from_landmarks(
     handedness: str = "Right",
     confidence: float = 1.0,
     z_coords: Optional[np.ndarray] = None,
+    world_coords: Optional[np.ndarray] = None,
 ) -> HandDetection:
     """Build a HandDetection object from raw (21, 2) pixel landmark coordinates."""
     h, w = frame_shape
@@ -86,6 +88,7 @@ def compute_hand_detection_from_landmarks(
         confidence=float(confidence),
         palm_length=palm_length,
         bbox=(x_min, y_min, max(1, x_max - x_min), max(1, y_max - y_min)),
+        landmarks_world=None if world_coords is None else np.asarray(world_coords, dtype=np.float32).reshape(21, 3),
     )
 
 
@@ -203,6 +206,10 @@ class HandTracker:
             for i, lm_list in enumerate(result.hand_landmarks):
                 pts_px = np.array([[lm.x * w, lm.y * h] for lm in lm_list], dtype=np.float32)
                 z_coords = np.array([lm.z for lm in lm_list], dtype=np.float32)
+                world = None
+                worlds = getattr(result, "hand_world_landmarks", None)
+                if worlds and i < len(worlds):
+                    world = np.array([[lm.x, lm.y, lm.z] for lm in worlds[i]], dtype=np.float32)
 
                 handedness = "Right"
                 confidence = 0.9
@@ -213,7 +220,8 @@ class HandTracker:
 
                 detections.append(
                     compute_hand_detection_from_landmarks(
-                        pts_px, (h, w), handedness=handedness, confidence=confidence, z_coords=z_coords
+                        pts_px, (h, w), handedness=handedness, confidence=confidence, z_coords=z_coords,
+                        world_coords=world,
                     )
                 )
             return detections
@@ -226,6 +234,10 @@ class HandTracker:
             for i, hand_lms in enumerate(result.multi_hand_landmarks):
                 pts_px = np.array([[lm.x * w, lm.y * h] for lm in hand_lms.landmark], dtype=np.float32)
                 z_coords = np.array([lm.z for lm in hand_lms.landmark], dtype=np.float32)
+                world = None
+                worlds = getattr(result, "multi_hand_world_landmarks", None)
+                if worlds and i < len(worlds):
+                    world = np.array([[lm.x, lm.y, lm.z] for lm in worlds[i].landmark], dtype=np.float32)
 
                 handedness = "Right"
                 confidence = 0.9
@@ -236,7 +248,8 @@ class HandTracker:
 
                 detections.append(
                     compute_hand_detection_from_landmarks(
-                        pts_px, (h, w), handedness=handedness, confidence=confidence, z_coords=z_coords
+                        pts_px, (h, w), handedness=handedness, confidence=confidence, z_coords=z_coords,
+                        world_coords=world,
                     )
                 )
             return detections

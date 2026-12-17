@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -13,6 +13,8 @@ from modules.feedback import FeedbackGenerator, FeedbackOutput
 from modules.festive_overlay import SantaHatOverlay
 from modules.hand_tracking import HandDetection, HandTracker
 from modules.image_registration import RegistrationResult, register_reference
+from modules.letter_discriminator import LetterDiscriminator
+from modules.pose_bank import PoseBankMatcher
 from modules.motion_analysis import MotionAnalyzer, OpticalFlowResult
 from modules.overlay import draw_reference_skeleton, render_visualization_mode
 from modules.preprocessing import preprocess_frame
@@ -49,6 +51,8 @@ class FrameAnalysisResult:
     feedback: FeedbackOutput
     flow_result: Optional[OpticalFlowResult]
     latency_ms: float
+    confused_with: Optional[str] = None   # hedef yerine daha çok benzeyen harf (sign_id)
+    pose_score: Optional[float] = None    # şablon bankası poz puanı (0-100)
 
 
 # Dorsal / back-of-hand friendly sign profiles:
@@ -73,6 +77,21 @@ DORSAL_SIGN_PROFILES = {
             "angles": {"index": -104.0, "middle": -72.0},
             "rotation": 0.0,
         },
+        # El tersi kameraya dönükken tipik K: işaret + orta parmak V, başparmak ucu ikisinin arasında
+        "extra_dorsal_poses": [
+            {
+                "curls": {"thumb": 0.0, "index": 0.0, "middle": 0.0, "ring": 0.92, "pinky": 0.94},
+                "angles": {"index": -102.0, "middle": -76.0},
+                "rotation": 0.0,
+                "thumb_between": True,
+            },
+            {
+                "curls": {"thumb": 0.0, "index": 0.0, "middle": 0.05, "ring": 0.92, "pinky": 0.94},
+                "angles": {"index": -97.0, "middle": -82.0},
+                "rotation": 0.0,
+                "thumb_between": True,
+            },
+        ],
     },
     "SIGN_H": {
         "ignore_palm_facing": True,
@@ -89,6 +108,62 @@ DORSAL_SIGN_PROFILES = {
 }
 
 _DORSAL_CANDIDATE_CACHE: dict[str, ReferenceSign] = {}
+_DORSAL_VARIANTS_CACHE: dict[str, List[ReferenceSign]] = {}
+
+
+def _dorsal_pose_landmarks(pose: dict, canvas_size: tuple[int, int]) -> np.ndarray:
+    lm = generate_anatomical_hand_landmarks(
+        finger_curls=pose["curls"],
+        finger_angles_deg=pose.get("angles"),
+        hand_rotation_deg=float(pose.get("rotation", 0.0)),
+        canvas_size=canvas_size,
+    )
+    if pose.get("thumb_between"):
+        # Başparmak ucu işaret ve orta parmağın orta eklemleri arasına (K'nın ayırt edici noktası)
+        lm = lm.copy()
+        tip = 0.5 * (lm[6] + lm[10]) + 0.15 * (lm[5] - lm[6])
+        lm[4] = tip
+        lm[3] = lm[2] + 0.55 * (tip - lm[2])
+    return lm.astype(np.float32)
+
+
+def _variant_from_landmarks(reference: ReferenceSign, lm: np.ndarray) -> ReferenceSign:
+    h, w = reference.image.shape[:2]
+    img, mask = render_template_hand_image(lm, (w, h))
+    warm = np.full_like(img, (152, 174, 212))
+    img[mask > 0] = (0.72 * warm[mask > 0] + 0.28 * img[mask > 0]).astype(np.uint8)
+    cf = analyze_contours(preprocess_frame(img).gray, mask)
+    return ReferenceSign(
+        sign_id=reference.sign_id,
+        display_name=reference.display_name,
+        description_tr=reference.description_tr,
+        category=reference.category,
+        source=reference.source,
+        handedness=reference.handedness,
+        image=img,
+        mask=mask,
+        landmarks_px=np.asarray(lm, dtype=np.float32),
+        char_key=reference.char_key,
+        contour=cf.contour,
+        folder=reference.folder,
+    )
+
+
+def get_dorsal_reference_variants(reference: ReferenceSign) -> List[ReferenceSign]:
+    """Tüm el-tersi varyantları (ana dorsal poz + ek pozlar), önbellekli."""
+    cached = _DORSAL_VARIANTS_CACHE.get(reference.sign_id)
+    if cached is not None:
+        return cached
+    cfg = DORSAL_SIGN_PROFILES.get(reference.sign_id, {})
+    out: List[ReferenceSign] = []
+    main = _get_dorsal_reference_variant(reference)
+    if main is not None:
+        out.append(main)
+    h, w = reference.image.shape[:2]
+    for pose in cfg.get("extra_dorsal_poses", []):
+        out.append(_variant_from_landmarks(reference, _dorsal_pose_landmarks(pose, (w, h))))
+    _DORSAL_VARIANTS_CACHE[reference.sign_id] = out
+    return out
 
 
 def _get_dorsal_reference_variant(reference: ReferenceSign) -> Optional[ReferenceSign]:
@@ -102,12 +177,7 @@ def _get_dorsal_reference_variant(reference: ReferenceSign) -> Optional[Referenc
 
     pose = cfg["dorsal_pose"]
     h, w = reference.image.shape[:2]
-    lm = generate_anatomical_hand_landmarks(
-        finger_curls=pose["curls"],
-        finger_angles_deg=pose.get("angles"),
-        hand_rotation_deg=float(pose.get("rotation", 0.0)),
-        canvas_size=(w, h),
-    )
+    lm = _dorsal_pose_landmarks(pose, (w, h))
     img, mask = render_template_hand_image(lm, (w, h))
     # Tint with natural warm hand tone so semi-transparent overlay blends cleanly on webcam
     warm = np.full_like(img, (152, 174, 212))
@@ -151,6 +221,12 @@ class SignMirrorPipeline:
         self.santa_hat = SantaHatOverlay()
         self.weights = weights or ScoreWeights()
         self.tolerances = tolerances or ScoreTolerances()
+        # Benzer harf ayırıcı ve kullanıcının kendi eliyle kaydettiği harf varyantları (isteğe bağlı)
+        self.discriminator: Optional[LetterDiscriminator] = None
+        # Çoğaltılmış MediaPipe şablon bankası (varsa harf kararını bu verir; yoksa discriminator)
+        self.pose_matcher: Optional[PoseBankMatcher] = None
+        self.user_variants: Dict[str, List[ReferenceSign]] = {}
+        self.confusion_score_cap: float = 60.0
 
     def process_frame(
         self,
@@ -241,8 +317,7 @@ class SignMirrorPipeline:
         if auto_mirror_hand:
             candidates.append(flip_reference_horizontal(reference))
 
-        dorsal_variant = _get_dorsal_reference_variant(reference)
-        if dorsal_variant is not None:
+        for dorsal_variant in get_dorsal_reference_variants(reference) + self.user_variants.get(reference.sign_id, []):
             candidates.append(dorsal_variant)
             if auto_mirror_hand:
                 candidates.append(flip_reference_horizontal(dorsal_variant))
@@ -314,6 +389,38 @@ class SignMirrorPipeline:
         # 8. Error Diagnosis & Joint-Level Turkish Feedback
         feedback = self.feedback_gen.generate(similarity)
 
+        # 8b. Benzer harf kontrolü: el başka bir harfe belirgin biçimde daha çok benziyorsa
+        #     puan sınırlanır ve kullanıcıya hangi harfe benzediği söylenir.
+        confused_with: Optional[str] = None
+        pose_score: Optional[float] = None
+        match = None
+        if self.pose_matcher is not None:
+            match = self.pose_matcher.evaluate(
+                primary_det.landmarks_px, primary_det.landmarks_world, reference.sign_id
+            )
+        if match is not None:
+            pose_score = match.score
+            if match.accepted:
+                if match.score >= 70.0 and similarity.total_score < 70.0:
+                    feedback.primary_message = "Harf tanındı — pozu koruyun"
+                    feedback.is_acceptable = True
+                # K/G/P/Q gibi el-tersi/yan profil harflerinde 2B geometrik skor doğru pozda bile
+                # eşiğin kıyısında kalır; MediaPipe'ın o harfi gerçekte nasıl gördüğünü temsil eden
+                # banka puanı daha yüksekse o kullanılır.
+                similarity.total_score = max(similarity.total_score, match.score)
+            else:
+                confused_with = match.best_other
+                similarity.total_score = min(similarity.total_score, self.confusion_score_cap)
+        elif self.discriminator is not None:
+            disc = self.discriminator.evaluate(primary_det.landmarks_px, reference.sign_id)
+            if disc is not None and not disc.accepted:
+                confused_with = disc.best
+                similarity.total_score = min(similarity.total_score, self.confusion_score_cap)
+        if confused_with is not None:
+            other = confused_with.replace("SIGN_", "")
+            feedback.primary_message = f"Bu işaret daha çok '{other}' harfine benziyor — başparmak ve parmak uçlarını kontrol edin"
+            feedback.is_acceptable = False
+
         # Keep the crisp real HD photo on the left reference panel (mirrored if needed to match user direction)
         preview_ref = active_ref
         if active_ref.folder is None or active_ref.image is not reference.image:
@@ -374,6 +481,8 @@ class SignMirrorPipeline:
             feedback=feedback,
             flow_result=flow_res,
             latency_ms=latency_ms,
+            confused_with=confused_with,
+            pose_score=pose_score,
         )
 
     def close(self) -> None:

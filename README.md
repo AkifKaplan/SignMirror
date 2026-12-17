@@ -27,6 +27,16 @@ SignMirror, Türk İşaret Dili (TİD) öğrenmek isteyen bireylerin web kameras
 - **Hareketli İşaret Analizi (`modules/motion_analysis.py`):** Optical Flow (Farneback & Lucas–Kanade) ve hız farklarına dayanıklı Dynamic Time Warping (DTW).
 - **Masaüstü Arayüz ve Kelime Pratiği (`ui/main_window.py`):** Sadeleştirilmiş, sabit yükseklikli (kayma yapmayan) PyQt6 arayüzü; `A–Z` + `I Love You` (27 yüksek çözünürlüklü stüdyo el fotoğrafı + 21 ince eklem haritası), `G/Ğ/K/P/Q` el-dışı & yan-profil uyumu, `%70+` uyumda otomatik harf geçişi, son harfte kamera önizlemesi üstünde kelime tamamlama bildirimi (5 sn sonra otomatik temizleme), kameradan referans kaydetme ve SQLite gelişim geçmişi.
 
+- **Öğretici (`modules/tutorial.py`, `ui/tutorial_panel.py`):** Sağ paneldeki *Öğretici* sekmesinde iki yönlü alıştırma:
+  - *Kelime → İşaret:* Program zorluk seviyesine göre (Kolay/Orta/Zor) rastgele bir kelime verir, kullanıcı kamerada harf harf işaretler. Referans el ve bindirme gizlidir; **İpucu** önce harfin tarifini, ikinci basışta referans eli açar.
+  - *İşaret → Kelime:* Program kelimeyi el işareti görselleriyle gösterir (tıklayınca büyür), kullanıcı yazılı halini girer. **İpucu** sıradaki harfi açar; yanlış cevapta doğru/yanlış harfler renklendirilir. Ç/C, Ğ/G, İ/I, Ö/O, Ş/S, Ü/U aynı işaret olduğundan eşdeğer kabul edilir.
+  - Puan, seri ve kullanılan ipucu sayısı takip edilir (ipucu ve yanlış deneme puan düşürür).
+
+- **Benzer Harf Ayırıcı (`modules/letter_discriminator.py`):** Kullanıcının eli tüm harf şablonlarıyla (aynalı ve el-tersi varyantlarıyla) karşılaştırılır. El başka bir harfe belirgin biçimde daha çok benziyorsa (ör. S hedefinde N) puan %60 ile sınırlanır ve hangi harfe benzediği söylenir. *Analiz → Benzer harf kontrolü* ile kapatılabilir.
+- **El Tersi K ve Kişisel Kalibrasyon (`modules/user_templates.py`):** K için gerçek V elinden türetilmiş el-tersi şablonları (başparmak işaret ve orta parmak arasında) eklenmiştir. Bir harf doğru yapıldığı halde tanınmıyorsa Öğretici'deki *Bu harfi kendi elimle kaydet* düğmesi pozu `dataset/user_templates.json` dosyasına kaydeder (harf başına en fazla 5). Kayıtlı pozlar puanlamada ve harf ayırıcıda ek referans olarak kullanılır.
+
+- **Çoğaltılmış Şablon Bankası (`modules/pose_bank.py`):** K, G, P, Q gibi el tersi veya yan profil harflerinde MediaPipe'ın iskelet tahmini görüş açısına göre çok değişir (aynı K fotoğrafı yatay çevrilince U/V'ye yakın bir iskelet çıkar). Bu yüzden her referans fotoğrafı aynalanır, döndürülür ve ölçeklenir; her kopyadan MediaPipe'ın çıkardığı 2B ve 3B iskelet o harfin şablonu olur (27 harf × 8 kopya). Karşılaştırma elin kendi koordinat sisteminde (avuç içi/el tersi ve sağ/sol elden bağımsız) 3B + 2B karma uzaklıkla yapılır; elin görüntüdeki yönü ayrı bir terimdir (H/U, P/K, Q/G ayrımı). Harf kabulüne banka karar verir; banka poz puanı 2B skordan yüksekse o kullanılır. Banka ilk açılışta üretilir ve `dataset/references/*/pose_bank.json` içine önbelleğe alınır.
+
 ---
 
 ## Kurulum ve Çalıştırma

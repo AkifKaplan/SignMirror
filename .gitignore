@@ -13,3 +13,8 @@ results/*.db
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Kişisel harf kalibrasyonu (kullanıcıya özel)
+dataset/user_templates.json
+# MediaPipe şablon bankası önbelleği (ilk açılışta üretilir)
+dataset/references/*/pose_bank.json
