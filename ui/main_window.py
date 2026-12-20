@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
 )
 
 from modules.camera import CameraCapture
+from ui.motion_demo_panel import MotionDemoPanel
 from modules.database import PracticeDatabase
 from modules.feedback import JointWarningDetail
 from modules.hand_tracking import (
@@ -411,8 +412,13 @@ class SignMirrorMainWindow(QMainWindow):
     # UI Construction (4px spacing grid, warm dark ramp, 0px shift)
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
-        central = QWidget(self)
-        self.setCentralWidget(central)
+        workspace = QTabWidget(self)
+        self.setCentralWidget(workspace)
+        central = QWidget(workspace)
+        workspace.addTab(central, "Pratik")
+        self.motion_demo_panel = MotionDemoPanel(self.camera, self.project_root)
+        workspace.addTab(self.motion_demo_panel, "Hareket Demosu")
+        workspace.currentChanged.connect(self._on_workspace_changed)
         root_layout = QVBoxLayout(central)
         root_layout.setContentsMargins(16, 12, 16, 12)
         root_layout.setSpacing(12)
@@ -1113,6 +1119,7 @@ class SignMirrorMainWindow(QMainWindow):
         self.sign_combo.setCurrentIndex(target_idx)
         self.sign_combo.blockSignals(False)
         self._apply_selected_reference()
+        self.motion_demo_panel.set_references(self.references)
 
     def _select_reference_by_id(self, sign_id: str) -> None:
         for idx in range(self.sign_combo.count()):
@@ -1533,8 +1540,18 @@ class SignMirrorMainWindow(QMainWindow):
             self.history_table.setItem(r_idx, 2, QTableWidgetItem(f"{attempt.total_score:.1f}"))
             self.history_table.setItem(r_idx, 3, QTableWidgetItem(attempt.primary_feedback))
 
+    def _on_workspace_changed(self, index: int) -> None:
+        if index == 1:
+            self.timer.stop()
+            return
+        self.motion_demo_panel.leave()
+        self._last_tick = time.perf_counter()
+        if self.demo_mode or self.camera.is_opened:
+            self.timer.start(45 if self.demo_mode else 33)
+
     def closeEvent(self, event) -> None:  # noqa: N802
         self.timer.stop()
+        self.motion_demo_panel.shutdown()
         self.camera.release()
         self.pipeline.close()
         super().closeEvent(event)

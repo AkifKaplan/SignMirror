@@ -66,6 +66,42 @@ Diğer çalışma modları:
 
 ---
 
+## Hareket demosu · Farklı hızlarda işaret
+
+Hız farkını göstermek için hareketli bir el işaretini önce normal, sonra
+yavaş tempoda yapın. İki kayıtta aynı eli, kamera açısını ve ayna ayarını
+kullanın. Eliniz kadrajdayken klibi işaretin başlangıcında başlatın ve
+hareket bitince durdurun. Klip başına en fazla 10 saniye kullanın.
+
+Uygulamada **Hareket Demosu** sekmesini açın. Sağdaki listeden işareti
+seçip referans görseline ve ipucuna bakın. **Normal kaydı başlat** ve
+**Yavaş kaydı başlat** ile ayrı ayrı çekin veya her satırdaki **Video seç**
+düğmesiyle farklı tempoda çekilmiş iki video yükleyin.
+Hareketten sonra elinizi son pozda yaklaşık 1,5 saniye sabit tutun.
+Uygulama kaydı otomatik bitirir. İsterseniz **Kaydı bitir** düğmesini de
+kullanabilirsiniz. **Eşleştir ve oynat** sonucu sekmede açar.
+Zaman çubuğundan eşleşen karelere gidin veya **MP4 kaydet** ile sunum için
+dışa aktarın. Kamera kayıtları oturum boyunca geçici olarak saklanır.
+
+Aynı işlem proje klasöründen komut satırıyla da yapılabilir:
+
+```powershell
+python main.py --motion-demo normal.mp4 yavas.mp4 results/hareket_demosu.mp4
+```
+
+Çıktıyı sunumda doğrudan oynatabilirsiniz. Turkuaz iskelet normal kaydın,
+turuncu iskelet yavaş kaydın elidir.
+İkisi de yavaş kaydın görüntüsü üzerinde gösterilir. Üstte
+eşleşen kare numaraları yazılır.
+Farklı numaralı bir eşleşmede duraklayarak DTW'nin hangi iki kareyi aynı
+hareket evresine yerleştirdiğini gösterebilirsiniz.
+
+En fazla 15 kare/sn örneklenir. DTW, başlangıç bileğine ve ilk avuç
+uzunluğuna göre normalize edilen bilek ve beş parmak ucu ile 15 eklem
+açısını kullanır. Eşleşen her karede normal iskelet, yavaş kayıttaki
+bileğe ötelenir ve o karenin avuç uzunluğuna göre ölçeklenir. Yavaş kayıtta el
+güvenilir biçimde algılanamazsa ilgili karede bindirme gizlenir.
+
 ## Docker ile Çalıştırma
 
 Proje [Dockerfile](Dockerfile) ve [docker-compose.yml](docker-compose.yml) ile tamamen konteynerize edilmiştir.
